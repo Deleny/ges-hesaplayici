@@ -6,7 +6,7 @@ from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 
 from hesap import (DAGITIM_BEDELI, KADEME1_ENERJI, KADEME2_ENERJI, KADEME_ESIGI_KWH,
-                   MAHSUP_DAGITIM_ORANI, PANEL_GUCU_W)
+                   MAHSUP_DAGITIM_ORANI, PANEL_GUCU_W, tarife_siniri)
 from pvgis import AY_ADLARI
 
 # Türkçe harfler (ş, ğ, ı, İ) için yazı tipini dosyadan yüklüyoruz
@@ -28,6 +28,17 @@ def binlik(sayi):
 def tl(sayi):
     """12345 -> '12.345 TL'"""
     return f"{binlik(sayi)} TL"
+
+
+def tarife_notu(s):
+    """Tüketim destekli tarife sınırına ulaşıyorsa uyarı metni, değilse None."""
+    sinir = tarife_siniri()
+    if s["yillik_tuketim"] < sinir:
+        return None
+    return (f"Bu fatura için sonuç yaklaşıktır. Yıllık {binlik(s['yillik_tuketim'])} kWh tüketim, "
+            f"destekli mesken tarifesinin {binlik(sinir)} kWh sınırının üstünde. Sınırı aşan "
+            "evlerde enerji fiyatı farklı olduğundan gerçek tasarruf ve geri ödeme süresi "
+            "değişebilir.")
 
 
 def pdf_olustur(enlem, boylam, fatura, cati, kw_fiyat, oz_tuketim_yuzde, s):
@@ -82,10 +93,16 @@ def pdf_olustur(enlem, boylam, fatura, cati, kw_fiyat, oz_tuketim_yuzde, s):
         ("Yıllık üretim", f"{binlik(s['yillik_uretim'])} kWh"),
         ("Yıllık tüketim", f"{binlik(s['yillik_tuketim'])} kWh"),
     ])
+    notlar = []
     if s["cati_yetersiz"]:
-        pdf.multi_cell(0, 6, "Not: Çatı alanı tüketimin tamamını karşılamaya yetmiyor. Hesap, "
-                             "çatıya sığan en fazla panel sayısıyla yapıldı.")
-        pdf.ln(4)
+        notlar.append("Çatı alanı tüketimin tamamını karşılamaya yetmiyor. Hesap, çatıya sığan en "
+                      "fazla panel sayısıyla yapıldı.")
+    if tarife_notu(s):
+        notlar.append(tarife_notu(s))
+    pdf.set_font("Barlow", "", 10)
+    for metin in notlar:
+        pdf.multi_cell(0, 5, f"Not: {metin}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.ln(1.5)
 
     # Aylık tablo
     baslik("Aylık üretim ve tüketim (kWh)")
@@ -107,7 +124,8 @@ def pdf_olustur(enlem, boylam, fatura, cati, kw_fiyat, oz_tuketim_yuzde, s):
         "anda evde tüketildiği kabul edildi; şebekeye verilip geri alınan kısmın dağıtım "
         f"bedeli %{(1 - MAHSUP_DAGITIM_ORANI) * 100:.0f} indirimli sayıldı. Mahsuplaşma her ay "
         "ayrı yapıldığı için tüketimi aşan üretim tasarrufa sayılmadı. Güneş verisi "
-        "PVGIS'ten (Avrupa Komisyonu Ortak Araştırma Merkezi) alındı. Sonuçlar ön fizibilite içindir; kesin teklif için yerinde keşif gerekir."
+        "PVGIS'ten (Avrupa Komisyonu Ortak Araştırma Merkezi) alındı. Sonuçlar ön fizibilite "
+        "içindir; kesin teklif için yerinde keşif gerekir."
     ))
 
     return bytes(pdf.output())

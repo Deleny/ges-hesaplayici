@@ -1,5 +1,6 @@
 # Faturadan sistem boyutu, maliyet ve geri ödeme süresini hesaplar.
 import math
+from datetime import date
 
 from pvgis import AY_ADLARI, uretim_getir
 
@@ -19,10 +20,21 @@ MAHSUP_DAGITIM_ORANI = 0.50
 # dağıtım bedeli de ödenmez. Eve göre değişir, arayüzden değiştirilebilir (kabul).
 OZ_TUKETIM_ORANI = 0.30
 
+# Yıllık tüketimi bu sınıra ulaşan evler yukarıdaki destekli tarifenin dışında kalır, enerji
+# bedeli piyasa fiyatına göre belirlenir. O tarife hesaplanmıyor, yalnızca uyarı gösteriliyor.
+DESTEKLI_TARIFE_SINIRI_KWH = {2026: 4000, 2027: 3000}  # yıl: kWh/yıl
+
 KW_BASI_MALIYET_TL = 40000  # çatı GES kurulumu, KDV dahil yaklaşık TL/kW
 PANEL_GUCU_W = 550          # tek panelin gücü
 PANEL_ALANI_M2 = 2.6        # tek panelin kapladığı alan
 KULLANILABILIR_ORAN = 0.7   # çatının ne kadarına panel konabilir (baca, gölge, kenar boşlukları)
+
+
+def tarife_siniri(yil=None):
+    """O yılın destekli tarife sınırı (kWh/yıl). Yeni yıl eklenmemişse son bilinen sınır."""
+    yil = yil or date.today().year
+    bilinen = [y for y in DESTEKLI_TARIFE_SINIRI_KWH if y <= yil]
+    return DESTEKLI_TARIFE_SINIRI_KWH[max(bilinen, default=min(DESTEKLI_TARIFE_SINIRI_KWH))]
 
 
 def fatura_hesapla(kwh, mahsup_kwh=0):

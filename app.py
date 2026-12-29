@@ -10,7 +10,7 @@ from streamlit_folium import st_folium
 from hesap import (DAGITIM_BEDELI, KADEME1_ENERJI, KADEME2_ENERJI, KADEME_ESIGI_KWH,
                    KW_BASI_MALIYET_TL, MAHSUP_DAGITIM_ORANI, OZ_TUKETIM_ORANI, PANEL_GUCU_W,
                    hesapla)
-from rapor import pdf_olustur, tl, virgul
+from rapor import pdf_olustur, tarife_notu, tl, virgul
 
 # Grafikte kısa ay adları (telefonda uzun adlar kesiliyor)
 KISA_AYLAR = ["Oca", "Şub", "Mar", "Nis", "May", "Haz",
@@ -127,6 +127,8 @@ if hesapla_tusu:
     if s["cati_yetersiz"]:
         st.warning("Çatı alanı tüketiminizin tamamını karşılamaya yetmiyor. "
                    "Hesap, çatıya sığan en fazla panel sayısıyla yapıldı.")
+    if tarife_notu(s):
+        st.info(tarife_notu(s))
 
     # on_click="ignore": indirince sayfa yenilenmesin, sonuçlar ekranda kalsın
     st.download_button(

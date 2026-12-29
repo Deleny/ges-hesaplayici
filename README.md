@@ -39,6 +39,7 @@ Değerler `hesap.py` dosyasının en üstünde durur, güncellemek için oradan 
 | Dağıtım bedeli | 2,4249 TL/kWh (vergisiz) |
 | Vergiler | BTV %5 (yalnızca enerji bedeline), KDV %10 (toplama) |
 | Mahsuplaşan elektrikte ödenen dağıtım bedeli | %50 (üretim ve tüketim aynı sayaçtaysa) |
+| Destekli tarife sınırı | 2026'da 4.000, 2027'de 3.000 kWh/yıl (aşılırsa sonuç yaklaşıktır, uyarı gösterilir) |
 | Üretildiği anda evde kullanılan pay | Üretimin %30'u (arayüzden değiştirilebilir) |
 | Kurulum fiyatı | 40.000 TL/kW (arayüzden değiştirilebilir) |
 | Panel | 550 W, 2,6 m² |
