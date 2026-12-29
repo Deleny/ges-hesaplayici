@@ -5,7 +5,8 @@ from pathlib import Path
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 
-from hesap import KADEME1_FIYAT, KADEME2_FIYAT, KADEME_ESIGI_KWH, PANEL_GUCU_W
+from hesap import (DAGITIM_BEDELI, KADEME1_ENERJI, KADEME2_ENERJI, KADEME_ESIGI_KWH,
+                   MAHSUP_DAGITIM_ORANI, PANEL_GUCU_W)
 from pvgis import AY_ADLARI
 
 # Türkçe harfler (ş, ğ, ı, İ) için yazı tipini dosyadan yüklüyoruz
@@ -29,7 +30,7 @@ def tl(sayi):
     return f"{binlik(sayi)} TL"
 
 
-def pdf_olustur(enlem, boylam, fatura, cati, kw_fiyat, s):
+def pdf_olustur(enlem, boylam, fatura, cati, kw_fiyat, oz_tuketim_yuzde, s):
     """Girdileri ve hesapla() sonucunu (s) alıp PDF dosyasını bayt olarak döndürür."""
     pdf = FPDF(format="A4")
     pdf.set_margins(20, 20, 20)
@@ -52,7 +53,7 @@ def pdf_olustur(enlem, boylam, fatura, cati, kw_fiyat, s):
                 satir = tablo.row()
                 satir.cell(etiket)
                 satir.cell(deger)
-        pdf.ln(4)
+        pdf.ln(3)
 
     # Başlık
     baslik("Çatı GES fizibilite raporu", boyut=20)
@@ -68,6 +69,7 @@ def pdf_olustur(enlem, boylam, fatura, cati, kw_fiyat, s):
         ("Aylık elektrik faturası", tl(fatura)),
         ("Çatı alanı", f"{cati} m²"),
         ("Kurulum fiyatı", f"{tl(kw_fiyat)}/kW"),
+        ("Üretildiği anda kullanılan", f"%{oz_tuketim_yuzde}"),
     ])
 
     # Sonuç
@@ -88,21 +90,24 @@ def pdf_olustur(enlem, boylam, fatura, cati, kw_fiyat, s):
     # Aylık tablo
     baslik("Aylık üretim ve tüketim (kWh)")
     with pdf.table(col_widths=(60, 55, 55), text_align=("LEFT", "RIGHT", "RIGHT"),
-                   line_height=6.5) as tablo:
+                   line_height=6) as tablo:
         tablo.row(["Ay", "Üretim", "Tüketim"])
         for ad, uretim in zip(AY_ADLARI, s["aylik_uretim"]):
             tablo.row([ad, binlik(uretim), binlik(s["aylik_tuketim"])])
-    pdf.ln(6)
+    pdf.ln(3)
 
     # Varsayımlar
     pdf.set_font("Barlow", "", 9)
     pdf.set_text_color(*SOLUK)
     pdf.multi_cell(0, 5, (
-        f"Elektrik, EPDK mesken kademeli tarifesiyle hesaplandı: ayda ilk {KADEME_ESIGI_KWH} kWh "
-        f"{virgul(KADEME1_FIYAT)} TL, fazlası {virgul(KADEME2_FIYAT)} TL (KDV hariç; enerji fonu, "
-        "BTV ve KDV ayrıca eklendi). Mahsuplaşma her ay ayrı yapıldığı için tüketimi aşan üretim "
-        "tasarrufa sayılmadı. Güneş verisi PVGIS'ten (Avrupa Komisyonu Ortak Araştırma Merkezi) "
-        "alındı. Sonuçlar ön fizibilite içindir; kesin teklif için yerinde keşif gerekir."
+        f"Elektrik, EPDK mesken kademeli tarifesiyle hesaplandı: enerji bedeli ayda ilk "
+        f"{KADEME_ESIGI_KWH} kWh için {virgul(KADEME1_ENERJI)} TL, fazlası için "
+        f"{virgul(KADEME2_ENERJI)} TL, dağıtım bedeli {virgul(DAGITIM_BEDELI)} TL (vergisiz; BTV "
+        f"enerji bedeline, KDV toplama eklendi). Üretimin %{oz_tuketim_yuzde} kadarının üretildiği "
+        "anda evde tüketildiği kabul edildi; şebekeye verilip geri alınan kısmın dağıtım "
+        f"bedeli %{(1 - MAHSUP_DAGITIM_ORANI) * 100:.0f} indirimli sayıldı. Mahsuplaşma her ay "
+        "ayrı yapıldığı için tüketimi aşan üretim tasarrufa sayılmadı. Güneş verisi "
+        "PVGIS'ten (Avrupa Komisyonu Ortak Araştırma Merkezi) alındı. Sonuçlar ön fizibilite içindir; kesin teklif için yerinde keşif gerekir."
     ))
 
     return bytes(pdf.output())

@@ -7,8 +7,9 @@ import requests
 import streamlit as st
 from streamlit_folium import st_folium
 
-from hesap import (KADEME1_FIYAT, KADEME2_FIYAT, KADEME_ESIGI_KWH, KW_BASI_MALIYET_TL,
-                   PANEL_GUCU_W, hesapla)
+from hesap import (DAGITIM_BEDELI, KADEME1_ENERJI, KADEME2_ENERJI, KADEME_ESIGI_KWH,
+                   KW_BASI_MALIYET_TL, MAHSUP_DAGITIM_ORANI, OZ_TUKETIM_ORANI, PANEL_GUCU_W,
+                   hesapla)
 from rapor import pdf_olustur, tl, virgul
 
 # Grafikte kısa ay adları (telefonda uzun adlar kesiliyor)
@@ -70,13 +71,22 @@ if tiklanan:
 
 # --- Girdiler ---
 with st.form("girdiler"):
-    sol, orta, sag = st.columns(3)
+    # İki satır: telefonda alanlar bu sırayla alt alta gelir
+    sol, sag = st.columns(2)
+    alt_sol, alt_sag = st.columns(2)
     fatura = sol.number_input("Aylık elektrik faturası (TL)", min_value=100, value=1500, step=100)
-    cati = orta.number_input("Çatı alanı (m²)", min_value=5, value=40, step=5)
-    kw_fiyat = sag.number_input(
+    cati = sag.number_input("Çatı alanı (m²)", min_value=5, value=40, step=5)
+    kw_fiyat = alt_sol.number_input(
         "Kurulum fiyatı (TL/kW)", min_value=1000, value=KW_BASI_MALIYET_TL, step=1000,
         help="Varsayılan değer yaklaşık piyasa fiyatıdır. Elinizde teklif varsa onun kW başı "
              "fiyatını girin.",
+    )
+    oz_tuketim_yuzde = alt_sag.number_input(
+        "Üretildiği anda kullanılan (%)", min_value=0, max_value=100,
+        value=round(OZ_TUKETIM_ORANI * 100), step=5,
+        help="Panellerin ürettiği elektriğin ne kadarı o anda evde harcanıyor? Gündüz evde "
+             "olunan evlerde yüksek, boş evlerde düşüktür. Kalanı şebekeye verilip geri alınır "
+             "ve o kısım için dağıtım bedelinin yarısı ödenir.",
     )
 
     # Tuş pasifken nedeni hemen üstünde yazsın
@@ -94,7 +104,8 @@ if hesapla_tusu:
     enlem, boylam = st.session_state.konum
     try:
         with st.spinner("PVGIS'ten güneş verisi alınıyor..."):
-            s = hesapla_onbellekli(enlem, boylam, fatura, cati, kw_fiyat)
+            s = hesapla_onbellekli(enlem, boylam, fatura, cati, kw_fiyat,
+                                   oz_tuketim_yuzde / 100)
     except requests.RequestException:
         st.error("Bu konum için güneş verisi alınamadı. Nokta denizin üstündeyse karada "
                  "bir yer seçin; değilse internet bağlantınızı kontrol edin.")
@@ -120,7 +131,7 @@ if hesapla_tusu:
     # on_click="ignore": indirince sayfa yenilenmesin, sonuçlar ekranda kalsın
     st.download_button(
         "PDF rapor indir",
-        data=pdf_olustur(enlem, boylam, fatura, cati, kw_fiyat, s),
+        data=pdf_olustur(enlem, boylam, fatura, cati, kw_fiyat, oz_tuketim_yuzde, s),
         file_name="ges-fizibilite-raporu.pdf",
         mime="application/pdf",
         on_click="ignore",
@@ -144,9 +155,12 @@ if hesapla_tusu:
     st.altair_chart(grafik, use_container_width=True)
 
     st.caption(
-        f"Elektriği EPDK mesken kademeli tarifesiyle hesapladık: ayda ilk {KADEME_ESIGI_KWH} kWh "
-        f"{virgul(KADEME1_FIYAT)} TL, fazlası {virgul(KADEME2_FIYAT)} TL (KDV hariç; fon, BTV ve "
-        f"KDV ayrıca eklendi). Kurulumu {tl(kw_fiyat)}/kW, paneli {PANEL_GUCU_W} W "
-        "aldık. Mahsuplaşma her ay ayrı yapıldığı için tüketiminizi aşan üretimi tasarrufa "
-        "saymadık. Güneş verisi PVGIS'ten."
+        f"Elektriği EPDK mesken kademeli tarifesiyle hesapladık: enerji bedeli ayda ilk "
+        f"{KADEME_ESIGI_KWH} kWh için {virgul(KADEME1_ENERJI)} TL, fazlası için "
+        f"{virgul(KADEME2_ENERJI)} TL, dağıtım bedeli {virgul(DAGITIM_BEDELI)} TL (vergisiz; BTV "
+        f"enerji bedeline, KDV toplama eklendi). Üretimin %{oz_tuketim_yuzde} kadarının üretildiği "
+        "anda evde tüketildiğini kabul ettik; şebekeye verilip geri alınan kısmın dağıtım "
+        f"bedelini %{(1 - MAHSUP_DAGITIM_ORANI) * 100:.0f} indirimli saydık. Kurulumu "
+        f"{tl(kw_fiyat)}/kW, paneli {PANEL_GUCU_W} W aldık. Mahsuplaşma her ay ayrı "
+        "yapıldığı için tüketiminizi aşan üretimi tasarrufa saymadık. Güneş verisi PVGIS'ten."
     )
