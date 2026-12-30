@@ -7,10 +7,10 @@ import requests
 import streamlit as st
 from streamlit_folium import st_folium
 
-from hesap import (DAGITIM_BEDELI, KADEME1_ENERJI, KADEME2_ENERJI, KADEME_ESIGI_KWH,
-                   KW_BASI_MALIYET_TL, MAHSUP_DAGITIM_ORANI, OZ_TUKETIM_ORANI, PANEL_GUCU_W,
-                   hesapla)
-from rapor import pdf_olustur, tarife_notu, tl, virgul
+from hesap import (DAGITIM_BEDELI, KW_BASI_MALIYET_TL, MAHSUP_DAGITIM_ORANI, OZ_TUKETIM_ORANI,
+                   PANEL_GUCU_W, hesapla)
+from iller import IL_MERKEZLERI
+from rapor import pdf_olustur, tarife_metni, tarife_notu, tl, virgul
 
 # Grafikte kısa ay adları (telefonda uzun adlar kesiliyor)
 KISA_AYLAR = ["Oca", "Şub", "Mar", "Nis", "May", "Haz",
@@ -21,20 +21,44 @@ GUNES_SARISI = "#E3A008"
 HUCRE_MAVISI = "#1E3F66"
 GRI = "#A3ADB8"
 
+# Formdaki tarife seçenekleri
+DESTEKLI = "Destekli tarife (kademeli)"
+SON_KAYNAK = "Son kaynak tarifesi (SKTT)"
+
 # Aynı girdilerle tekrar hesaplanırsa PVGIS'e yeniden istek atılmasın
 hesapla_onbellekli = st.cache_data(hesapla)
 
 
-st.set_page_config(page_title="Çatı GES Hesaplayıcı")
-# Streamlit'in sayfa üstündeki büyük boşluğunu küçült
-st.html("<style>[data-testid='stMainBlockContainer'] { padding-top: 2.5rem; }</style>")
-st.title("Çatı GES hesaplayıcı")
-st.write("Haritada çatınızın yerine tıklayın ve aylık faturanızı girin. Kaç panel "
-         "gerektiğini, kurulum maliyetini ve sistemin kendini kaç yılda ödeyeceğini görün.")
+def il_secildi():
+    """Listeden il seçilince konum il merkezi olur, seçim silinince konum da silinir."""
+    st.session_state.konum = IL_MERKEZLERI.get(st.session_state.il)
 
-# --- Harita: tıklanan nokta konum olarak seçilir ---
+
+def haritaya_tiklandi():
+    """Haritaya tıklanınca konum o nokta olur, il listesindeki seçim kalkar."""
+    tiklanan = st.session_state.harita.get("last_clicked")
+    if tiklanan:
+        st.session_state.konum = (round(tiklanan["lat"], 4), round(tiklanan["lng"], 4))
+        st.session_state.il = None
+
+
+st.set_page_config(page_title="Çatı GES Hesaplayıcı")
+# Streamlit'in sayfa üstündeki büyük boşluğunu küçült, soluk yazılarını okunur koyuluğa getir
+st.html("""<style>
+[data-testid='stMainBlockContainer'] { padding-top: 2.5rem; }
+[data-testid='stCaptionContainer'] { color: #4A5561; opacity: 1; }
+</style>""")
+st.title("Çatı GES hesaplayıcı")
+st.write("Listeden ilinizi seçin ya da haritada çatınızın yerine tıklayın, sonra aylık "
+         "faturanızı girin. Kaç panel gerektiğini, kurulum maliyetini ve sistemin kendini kaç "
+         "yılda ödeyeceğini görün.")
+
+# --- Konum: il listesinden ya da haritaya tıklanarak seçilir ---
 if "konum" not in st.session_state:
     st.session_state.konum = None
+
+st.selectbox("İl", list(IL_MERKEZLERI), index=None, placeholder="İl seçin", key="il",
+             on_change=il_secildi)
 
 # Fare tekerleği haritayı değil sayfayı kaydırsın; yakınlaştırma +/- tuşlarıyla
 harita = folium.Map(location=[39.0, 35.0], zoom_start=6, tiles="OpenStreetMap",
@@ -53,24 +77,28 @@ if st.session_state.konum:
         fill_opacity=1,
     ).add_to(isaret_katmani)
 
-harita_sonucu = st_folium(
+# Listeden il seçildiyse harita o ile kaysın
+il_secili = st.session_state.il is not None
+
+st_folium(
     harita,
     key="harita",
+    center=st.session_state.konum if il_secili else None,
+    zoom=8 if il_secili else None,
     height=320,
     use_container_width=True,
     feature_group_to_add=isaret_katmani,
     returned_objects=["last_clicked"],  # sadece tıklamada sayfa yenilensin
+    on_change=haritaya_tiklandi,
 )
-
-tiklanan = harita_sonucu.get("last_clicked") if harita_sonucu else None
-if tiklanan:
-    yeni_konum = (round(tiklanan["lat"], 4), round(tiklanan["lng"], 4))
-    if yeni_konum != st.session_state.konum:
-        st.session_state.konum = yeni_konum
-        st.rerun()  # işaretçi hemen görünsün
 
 # --- Girdiler ---
 with st.form("girdiler"):
+    tarife = st.radio(
+        "Faturanızdaki tarife", [DESTEKLI, SON_KAYNAK], horizontal=True,
+        help="Yıllık tüketimi yüksek evler son kaynak tarifesine geçer; faturada genelde "
+             "\"SKTT\" ya da \"yüksek tüketimli\" yazar. Bunlar yoksa destekli tarifeyi seçin.",
+    )
     # İki satır: telefonda alanlar bu sırayla alt alta gelir
     sol, sag = st.columns(2)
     alt_sol, alt_sag = st.columns(2)
@@ -92,23 +120,35 @@ with st.form("girdiler"):
     # Tuş pasifken nedeni hemen üstünde yazsın
     if st.session_state.konum:
         enlem, boylam = st.session_state.konum
-        st.caption(f"Seçilen konum: {enlem:.4f}° K, {boylam:.4f}° D".replace(".", ","))
+        konum_metni = virgul(f"{enlem}° K, {boylam}° D")
+        if il_secili:
+            konum_metni = f"{st.session_state.il} il merkezi ({konum_metni})"
+        st.caption(f"Seçilen konum: {konum_metni}")
     else:
-        st.caption("Hesaplamak için haritada çatınızın yerine tıklayın.")
+        st.caption("Hesaplamak için listeden ilinizi seçin ya da haritaya tıklayın.")
 
     hesapla_tusu = st.form_submit_button(
         "Hesapla", type="primary", disabled=st.session_state.konum is None
     )
 
 if hesapla_tusu:
-    enlem, boylam = st.session_state.konum
     try:
         with st.spinner("PVGIS'ten güneş verisi alınıyor..."):
             s = hesapla_onbellekli(enlem, boylam, fatura, cati, kw_fiyat,
-                                   oz_tuketim_yuzde / 100)
-    except requests.RequestException:
-        st.error("Bu konum için güneş verisi alınamadı. Nokta denizin üstündeyse karada "
-                 "bir yer seçin; değilse internet bağlantınızı kontrol edin.")
+                                   oz_tuketim_yuzde / 100, tarife == SON_KAYNAK)
+    except (requests.ConnectionError, requests.Timeout):
+        st.error("Güneş verisini veren PVGIS servisine bağlanılamadı. İnternet bağlantınızı "
+                 "kontrol edip tekrar deneyin.")
+        st.stop()
+    except requests.RequestException as hata:
+        # PVGIS, verisi olmayan noktalara (deniz gibi) 400 koduyla cevap verir. Bunun dışındaki
+        # her cevap (hata kodu ya da veri yerine gelen bakım sayfası) servisin çalışmadığını gösterir
+        if hata.response is not None and hata.response.status_code == 400:
+            st.error("Bu nokta için güneş verisi yok. Nokta denizin üstünde kalmış olabilir; "
+                     "karada bir yer seçin.")
+        else:
+            st.error("Güneş verisini veren PVGIS servisi şu anda çalışmıyor. Sorun girdiğiniz "
+                     "bilgilerde değil; daha sonra tekrar deneyin.")
         st.stop()
 
     if s["panel_sayisi"] == 0:
@@ -133,7 +173,7 @@ if hesapla_tusu:
     # on_click="ignore": indirince sayfa yenilenmesin, sonuçlar ekranda kalsın
     st.download_button(
         "PDF rapor indir",
-        data=pdf_olustur(enlem, boylam, fatura, cati, kw_fiyat, oz_tuketim_yuzde, s),
+        data=pdf_olustur(konum_metni, tarife, fatura, cati, kw_fiyat, oz_tuketim_yuzde, s),
         file_name="ges-fizibilite-raporu.pdf",
         mime="application/pdf",
         on_click="ignore",
@@ -157,12 +197,11 @@ if hesapla_tusu:
     st.altair_chart(grafik, use_container_width=True)
 
     st.caption(
-        f"Elektriği EPDK mesken kademeli tarifesiyle hesapladık: enerji bedeli ayda ilk "
-        f"{KADEME_ESIGI_KWH} kWh için {virgul(KADEME1_ENERJI)} TL, fazlası için "
-        f"{virgul(KADEME2_ENERJI)} TL, dağıtım bedeli {virgul(DAGITIM_BEDELI)} TL (vergisiz; BTV "
-        f"enerji bedeline, KDV toplama eklendi). Üretimin %{oz_tuketim_yuzde} kadarının üretildiği "
-        "anda evde tüketildiğini kabul ettik; şebekeye verilip geri alınan kısmın dağıtım "
-        f"bedelini %{(1 - MAHSUP_DAGITIM_ORANI) * 100:.0f} indirimli saydık. Kurulumu "
+        f"Kullanılan tarife: {tarife_metni(s)}, dağıtım bedeli {virgul(DAGITIM_BEDELI)} TL (kWh "
+        "başına, vergisiz; BTV enerji bedeline, KDV toplama eklendi). Üretimin "
+        f"%{oz_tuketim_yuzde} kadarının üretildiği anda evde tüketildiğini kabul ettik; şebekeye "
+        f"verilip geri alınan kısmın dağıtım bedelini %{(1 - MAHSUP_DAGITIM_ORANI) * 100:.0f} "
+        "indirimli saydık. Kurulumu "
         f"{tl(kw_fiyat)}/kW, paneli {PANEL_GUCU_W} W aldık. Mahsuplaşma her ay ayrı "
         "yapıldığı için tüketiminizi aşan üretimi tasarrufa saymadık. Güneş verisi PVGIS'ten."
     )

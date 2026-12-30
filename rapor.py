@@ -6,7 +6,8 @@ from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 
 from hesap import (DAGITIM_BEDELI, KADEME1_ENERJI, KADEME2_ENERJI, KADEME_ESIGI_KWH,
-                   MAHSUP_DAGITIM_ORANI, PANEL_GUCU_W, tarife_siniri)
+                   MAHSUP_DAGITIM_ORANI, PANEL_GUCU_W, SON_KAYNAK_ENERJI, fatura_hesapla,
+                   tarife_siniri)
 from pvgis import AY_ADLARI
 
 # Türkçe harfler (ş, ğ, ı, İ) için yazı tipini dosyadan yüklüyoruz
@@ -30,21 +31,38 @@ def tl(sayi):
     return f"{binlik(sayi)} TL"
 
 
+def tarife_metni(s):
+    """Hesapta kullanılan tarifenin adı ve enerji bedeli (varsayım metinleri için)."""
+    if s["son_kaynak"]:
+        return (f"son kaynak tarifesi; enerji bedeli {virgul(SON_KAYNAK_ENERJI)} TL (her ay "
+                "değiştiği için 2026 Ocak-Kasım ortalaması)")
+    return (f"EPDK mesken kademeli tarifesi; enerji bedeli ayda ilk {KADEME_ESIGI_KWH} kWh için "
+            f"{virgul(KADEME1_ENERJI)} TL, fazlası için {virgul(KADEME2_ENERJI)} TL")
+
+
 def tarife_notu(s):
-    """Tüketim destekli tarife sınırına ulaşıyorsa uyarı metni, değilse None."""
+    """Yıllık tüketim seçilen tarifeye uymuyorsa uyarı metni, uyuyorsa None."""
     sinir = tarife_siniri()
-    if s["yillik_tuketim"] < sinir:
-        return None
-    return (f"Bu fatura için sonuç yaklaşıktır. Yıllık {binlik(s['yillik_tuketim'])} kWh tüketim, "
-            f"destekli mesken tarifesinin {binlik(sinir)} kWh sınırının üstünde. Sınırı aşan "
-            "evlerde enerji fiyatı farklı olduğundan gerçek tasarruf ve geri ödeme süresi "
-            "değişebilir.")
+    sinir_ustunde = s["yillik_tuketim"] >= sinir
+    tuketim = f"Yıllık {binlik(s['yillik_tuketim'])} kWh tüketim"
+
+    if sinir_ustunde and not s["son_kaynak"]:
+        yeni_fatura = tl(round(fatura_hesapla(s["aylik_tuketim"], son_kaynak=True)))
+        return (f"{tuketim}, destekli tarifenin {binlik(sinir)} kWh sınırının üstünde. Son kaynak "
+                f"tarifesine geçerseniz aynı tüketimin aylık faturası yaklaşık {yeni_fatura} olur. "
+                "O durumu görmek için bu tutarı girin ve son kaynak tarifesini seçin.")
+    if s["son_kaynak"] and not sinir_ustunde:
+        return (f"{tuketim}, {binlik(sinir)} kWh sınırının altında. Tüketiminiz böyle kalırsa "
+                "destekli tarifeye dönebilirsiniz; o zaman yıllık tasarruf azalır, geri ödeme "
+                "süresi uzar.")
+    return None
 
 
-def pdf_olustur(enlem, boylam, fatura, cati, kw_fiyat, oz_tuketim_yuzde, s):
+def pdf_olustur(konum, tarife, fatura, cati, kw_fiyat, oz_tuketim_yuzde, s):
     """Girdileri ve hesapla() sonucunu (s) alıp PDF dosyasını bayt olarak döndürür."""
     pdf = FPDF(format="A4")
-    pdf.set_margins(20, 20, 20)
+    pdf.set_margins(20, 15, 20)
+    pdf.set_auto_page_break(True, margin=15)  # uyarılar çıktığında da tek sayfada kalsın
     pdf.add_page()
     pdf.add_font("Barlow", "", YAZI_TIPLERI / "Barlow-Regular.ttf")
     pdf.add_font("Barlow", "B", YAZI_TIPLERI / "Barlow-SemiBold.ttf")
@@ -76,8 +94,8 @@ def pdf_olustur(enlem, boylam, fatura, cati, kw_fiyat, oz_tuketim_yuzde, s):
     # Girdiler
     baslik("Girdiler")
     iki_sutunlu_tablo([
-        ("Konum", f"{virgul(f'{enlem:.4f}')}° K, {virgul(f'{boylam:.4f}')}° D"),
-        ("Aylık elektrik faturası", tl(fatura)),
+        ("Konum", konum),
+        ("Aylık elektrik faturası", f"{tl(fatura)} - {tarife}"),
         ("Çatı alanı", f"{cati} m²"),
         ("Kurulum fiyatı", f"{tl(kw_fiyat)}/kW"),
         ("Üretildiği anda kullanılan", f"%{oz_tuketim_yuzde}"),
@@ -117,15 +135,13 @@ def pdf_olustur(enlem, boylam, fatura, cati, kw_fiyat, oz_tuketim_yuzde, s):
     pdf.set_font("Barlow", "", 9)
     pdf.set_text_color(*SOLUK)
     pdf.multi_cell(0, 5, (
-        f"Elektrik, EPDK mesken kademeli tarifesiyle hesaplandı: enerji bedeli ayda ilk "
-        f"{KADEME_ESIGI_KWH} kWh için {virgul(KADEME1_ENERJI)} TL, fazlası için "
-        f"{virgul(KADEME2_ENERJI)} TL, dağıtım bedeli {virgul(DAGITIM_BEDELI)} TL (vergisiz; BTV "
-        f"enerji bedeline, KDV toplama eklendi). Üretimin %{oz_tuketim_yuzde} kadarının üretildiği "
-        "anda evde tüketildiği kabul edildi; şebekeye verilip geri alınan kısmın dağıtım "
-        f"bedeli %{(1 - MAHSUP_DAGITIM_ORANI) * 100:.0f} indirimli sayıldı. Mahsuplaşma her ay "
-        "ayrı yapıldığı için tüketimi aşan üretim tasarrufa sayılmadı. Güneş verisi "
-        "PVGIS'ten (Avrupa Komisyonu Ortak Araştırma Merkezi) alındı. Sonuçlar ön fizibilite "
-        "içindir; kesin teklif için yerinde keşif gerekir."
+        f"Kullanılan tarife: {tarife_metni(s)}, dağıtım bedeli {virgul(DAGITIM_BEDELI)} TL (kWh "
+        "başına, vergisiz; BTV enerji bedeline, KDV toplama eklendi). Üretimin "
+        f"%{oz_tuketim_yuzde} kadarının üretildiği anda evde tüketildiği kabul edildi; şebekeye "
+        f"verilip geri alınan kısmın dağıtım bedeli %{(1 - MAHSUP_DAGITIM_ORANI) * 100:.0f} "
+        "indirimli sayıldı. Mahsuplaşma her ay ayrı yapıldığı için tüketimi aşan üretim tasarrufa "
+        "sayılmadı. Güneş verisi PVGIS'ten (Avrupa Komisyonu Ortak Araştırma Merkezi) alındı. "
+        "Sonuçlar ön fizibilite içindir; kesin teklif için yerinde keşif gerekir."
     ))
 
     return bytes(pdf.output())
